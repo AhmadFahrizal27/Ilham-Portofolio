@@ -18,7 +18,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initCertFilters(data.certificates);
   renderAchievements(data.achievements);
   init3DTiltCards();
-  initCommentsSystem(data.initialComments);
+  initCommentsSystem();
   initContactProjectForm(data.profile);
   initModal();
   initScrollReveal();
@@ -599,52 +599,20 @@ function openCertModal(cert) {
 }
 
 // ----------------------------------------------------------------------------
-// Guestbook / Komentar Pengunjung (Nama, Komentar, Foto Profil Opsional <= 5MB)
+// Guestbook / Live Komentar Pengunjung (Backend /api/comments)
 // ----------------------------------------------------------------------------
-function initCommentsSystem(seedComments) {
-  const STORAGE_KEY = "ilhamsyah_portfolio_comments_v1";
-  const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
-
+function initCommentsSystem() {
+  const API_URL = "/api/comments";
   const form = document.getElementById("commentForm");
   const nameInput = document.getElementById("commentName");
   const msgInput = document.getElementById("commentMessage");
-  const avatarInput = document.getElementById("commentAvatar");
-  const avatarPreview = document.getElementById("avatarPreview");
-  const clearAvatarBtn = document.getElementById("clearAvatarBtn");
-  const avatarHint = document.getElementById("avatarFileHint");
-  const avatarError = document.getElementById("avatarError");
   const formError = document.getElementById("commentFormError");
   const listEl = document.getElementById("commentsList");
   const countEl = document.getElementById("commentCount");
 
-  if (!form || !listEl) return;
+  if (!form || !listEl || !nameInput || !msgInput) return;
 
-  let pendingAvatarDataUrl = "";
-
-  function loadComments() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {}
-    return [...seedComments];
-  }
-
-  function saveComments(comments) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(comments));
-    } catch (_) {
-      // Fallback if localStorage quota is full with large image
-      const trimmed = comments.slice(0, 12);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-      } catch (__) {}
-    }
-  }
-
-  let comments = loadComments();
+  let comments = [];
   let isAdminMode = false;
 
   const adminTrigger = document.getElementById("adminToggleTrigger");
@@ -665,16 +633,33 @@ function initCommentsSystem(seedComments) {
     });
   }
 
+  function formatCommentTime(isoDate) {
+    if (!isoDate) return "Baru saja";
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return String(isoDate);
+    return d.toLocaleString("id-ID", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
   function renderCommentsList() {
     if (countEl) {
       countEl.textContent = `${comments.length} Komentar`;
     }
 
+    if (!comments.length) {
+      listEl.innerHTML =
+        '<p style="color:var(--ink-muted);font-size:0.9rem;text-align:center;padding:1.5rem 0;">Belum ada komentar. Jadilah yang pertama menulis!</p>';
+      return;
+    }
+
     listEl.innerHTML = comments
       .map((c) => {
-        const avatarHtml = c.avatar
-          ? `<img src="${c.avatar}" alt="Foto ${escapeHTML(c.name)}" />`
-          : `<span>${escapeHTML(getInitials(c.name))}</span>`;
+        const avatarHtml = `<span>${escapeHTML(getInitials(c.name))}</span>`;
         const deleteBtnHtml = isAdminMode
           ? `<button type="button" class="comment-delete-btn" data-comment-id="${escapeHTML(c.id)}">Hapus</button>`
           : "";
@@ -686,7 +671,7 @@ function initCommentsSystem(seedComments) {
               <div class="comment-meta">
                 <span class="comment-author">${escapeHTML(c.name)}</span>
                 <div style="display:flex;align-items:center;gap:0.5rem;">
-                  <span class="comment-time">${escapeHTML(c.time)}</span>
+                  <span class="comment-time">${escapeHTML(formatCommentTime(c.date || c.time))}</span>
                   ${deleteBtnHtml}
                 </div>
               </div>
@@ -696,68 +681,33 @@ function initCommentsSystem(seedComments) {
         `;
       })
       .join("");
-
-    if (isAdminMode) {
-      listEl.querySelectorAll(".comment-delete-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const targetId = btn.dataset.commentId;
-          comments = comments.filter((c) => c.id !== targetId);
-          saveComments(comments);
-          renderCommentsList();
-          showToast("Komentar berhasil dihapus oleh Admin.");
-        });
-      });
-    }
   }
 
-  function resetAvatarPreview() {
-    pendingAvatarDataUrl = "";
-    avatarInput.value = "";
-    avatarPreview.innerHTML =
-      '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
-    clearAvatarBtn.style.display = "none";
-    avatarHint.textContent = "Format JPG, PNG, WEBP (Maksimal 5 MB)";
-    avatarError.classList.remove("visible");
-    avatarError.textContent = "";
-  }
-
-  avatarInput.addEventListener("change", () => {
-    const file = avatarInput.files && avatarInput.files[0];
-    avatarError.classList.remove("visible");
-    avatarError.textContent = "";
-
-    if (!file) {
-      resetAvatarPreview();
-      return;
-    }
-
-    if (!file.type.startsWith("image/")) {
-      avatarError.textContent = "File harus berupa gambar (JPG, PNG, WEBP, atau GIF).";
-      avatarError.classList.add("visible");
-      avatarInput.value = "";
-      return;
-    }
-
-    if (file.size > MAX_FILE_BYTES) {
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-      avatarError.textContent = `Ukuran foto (${sizeMB} MB) melebihi batas maksimal 5 MB. Silakan pilih gambar lain.`;
-      avatarError.classList.add("visible");
-      avatarInput.value = "";
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      pendingAvatarDataUrl = String(ev.target.result || "");
-      avatarPreview.innerHTML = `<img src="${pendingAvatarDataUrl}" alt="Preview Foto Profil" />`;
-      clearAvatarBtn.style.display = "inline-flex";
-      const sizeKB = Math.round(file.size / 1024);
-      avatarHint.textContent = `${file.name} (${sizeKB > 1024 ? (sizeKB / 1024).toFixed(2) + " MB" : sizeKB + " KB"})`;
-    };
-    reader.readAsDataURL(file);
+  listEl.addEventListener("click", (e) => {
+    const btn = e.target.closest(".comment-delete-btn");
+    if (!btn || !isAdminMode) return;
+    const targetId = btn.dataset.commentId;
+    comments = comments.filter((c) => String(c.id) !== String(targetId));
+    renderCommentsList();
+    showToast("Komentar dihapus dari tampilan.");
   });
 
-  clearAvatarBtn.addEventListener("click", resetAvatarPreview);
+  async function fetchComments() {
+    try {
+      const res = await fetch(API_URL, { cache: "no-store" });
+      if (!res.ok) throw new Error("Gagal mengambil komentar");
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        comments = data;
+        renderCommentsList();
+      }
+    } catch (_) {
+      if (!comments.length) {
+        listEl.innerHTML =
+          '<p style="color:var(--ink-muted);font-size:0.9rem;text-align:center;padding:1.5rem 0;">Gagal memuat komentar dari server.</p>';
+      }
+    }
+  }
 
   function censorBadWords(input) {
     const badWords = [
@@ -783,24 +733,30 @@ function initCommentsSystem(seedComments) {
     return { text: result, censored };
   }
 
-  form.addEventListener("submit", (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    formError.classList.remove("visible");
-    formError.textContent = "";
+    if (formError) {
+      formError.classList.remove("visible");
+      formError.textContent = "";
+    }
 
     const rawName = nameInput.value.trim();
     const rawText = msgInput.value.trim();
 
     if (!rawName) {
-      formError.textContent = "Silakan isi nama Anda terlebih dahulu.";
-      formError.classList.add("visible");
+      if (formError) {
+        formError.textContent = "Silakan isi nama Anda terlebih dahulu.";
+        formError.classList.add("visible");
+      }
       nameInput.focus();
       return;
     }
 
     if (!rawText) {
-      formError.textContent = "Silakan tulis komentar Anda terlebih dahulu.";
-      formError.classList.add("visible");
+      if (formError) {
+        formError.textContent = "Silakan tulis komentar Anda terlebih dahulu.";
+        formError.classList.add("visible");
+      }
       msgInput.focus();
       return;
     }
@@ -808,37 +764,37 @@ function initCommentsSystem(seedComments) {
     const cleanName = censorBadWords(rawName);
     const cleanMsg = censorBadWords(rawText);
 
-    const now = new Date();
-    const timeStr = now.toLocaleString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
+    try {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cleanName.text,
+          text: cleanMsg.text
+        })
+      });
 
-    const newComment = {
-      id: `cmt-${Date.now()}`,
-      name: cleanName.text,
-      text: cleanMsg.text,
-      time: timeStr,
-      avatar: pendingAvatarDataUrl
-    };
+      if (!res.ok) throw new Error("Gagal mengirim komentar");
+      const saved = await res.json();
+      comments.unshift(saved);
+      renderCommentsList();
+      form.reset();
 
-    comments.unshift(newComment);
-    saveComments(comments);
-    renderCommentsList();
-
-    form.reset();
-    resetAvatarPreview();
-    if (cleanName.censored || cleanMsg.censored) {
-      showToast("Komentar dikirim (kata kasar otomatis disensor).");
-    } else {
-      showToast("Komentar Anda berhasil dikirim dan tampil di kolom komentar!");
+      if (cleanName.censored || cleanMsg.censored) {
+        showToast("Komentar terkirim (kata kasar otomatis disensor).");
+      } else {
+        showToast("Komentar Anda berhasil dikirim dan tampil secara live!");
+      }
+    } catch (_) {
+      if (formError) {
+        formError.textContent = "Gagal mengirim komentar ke server. Silakan coba lagi.";
+        formError.classList.add("visible");
+      }
     }
   });
 
-  renderCommentsList();
+  fetchComments();
+  setInterval(fetchComments, 15000);
 }
 
 // ----------------------------------------------------------------------------
