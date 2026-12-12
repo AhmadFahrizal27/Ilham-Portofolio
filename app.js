@@ -598,9 +598,6 @@ function openCertModal(cert) {
   backdrop.classList.add("open");
 }
 
-// ----------------------------------------------------------------------------
-// Guestbook / Live Komentar Pengunjung (Backend /api/comments)
-// ----------------------------------------------------------------------------
 function initCommentsSystem() {
   const API_URL = "/api/comments";
   const form = document.getElementById("commentForm");
@@ -615,6 +612,7 @@ function initCommentsSystem() {
   let comments = [];
   let isAdminMode = false;
 
+  // Fitur Tombol Rahasia Admin Anda
   const adminTrigger = document.getElementById("adminToggleTrigger");
   const adminPill = document.getElementById("adminStatusPill");
   if (adminTrigger) {
@@ -660,6 +658,7 @@ function initCommentsSystem() {
     listEl.innerHTML = comments
       .map((c) => {
         const avatarHtml = `<span>${escapeHTML(getInitials(c.name))}</span>`;
+        // Tombol hapus muncul jika mode admin aktif
         const deleteBtnHtml = isAdminMode
           ? `<button type="button" class="comment-delete-btn" data-comment-id="${escapeHTML(c.id)}">Hapus</button>`
           : "";
@@ -683,15 +682,33 @@ function initCommentsSystem() {
       .join("");
   }
 
-  listEl.addEventListener("click", (e) => {
+  // SINKRONISASI FITUR HAPUS ADMIN (Mengirim perintah DELETE ke database internet)
+  listEl.addEventListener("click", async (e) => {
     const btn = e.target.closest(".comment-delete-btn");
     if (!btn || !isAdminMode) return;
     const targetId = btn.dataset.commentId;
-    comments = comments.filter((c) => String(c.id) !== String(targetId));
-    renderCommentsList();
-    showToast("Komentar dihapus dari tampilan.");
+
+    if (confirm("Apakah Anda yakin ingin menghapus komentar ini secara permanen dari server?")) {
+      try {
+        const res = await fetch(API_URL, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: targetId })
+        });
+
+        if (res.ok) {
+          showToast("Komentar berhasil dihapus dari database server!");
+          fetchComments(); // Ambil data terbaru agar HP ikut sinkron terhapus
+        } else {
+          showToast("Gagal menghapus komentar dari server.");
+        }
+      } catch (_) {
+        showToast("Terjadi gangguan jaringan saat menghapus.");
+      }
+    }
   });
 
+  // Mengambil komentar dari backend Vercel secara otomatis
   async function fetchComments() {
     try {
       const res = await fetch(API_URL, { cache: "no-store" });
@@ -709,7 +726,8 @@ function initCommentsSystem() {
     }
   }
 
-  function censorBadWords(input) {
+  // Sistem sensor kata-kata kasar bawaan Anda
+  function censorBadWords(text) {
     const badWords = [
       "anjing", "anjir", "anjg", "babi", "bangsat", "bgst", "bajingan",
       "brengsek", "kampret", "keparat", "kontol", "kntl", "memek", "mmk",
@@ -718,84 +736,56 @@ function initCommentsSystem() {
       "tai", "taek", "setan", "iblis", "sialan", "fuck", "shit", "bitch",
       "asshole", "dick", "pussy", "bastard", "motherfucker", "slut", "whore"
     ];
-    let result = String(input || "");
-    let censored = false;
-    badWords.forEach((word) => {
-      const pattern = new RegExp(`\\b${word}\\b`, "gi");
-      if (pattern.test(result)) {
-        censored = true;
-        result = result.replace(pattern, (match) => {
-          if (match.length <= 2) return "*".repeat(match.length);
-          return match[0] + "*".repeat(match.length - 1);
-        });
-      }
+    let censored = text;
+    badWords.forEach(word => {
+      const regex = new RegExp(`\\b${word}\\b|${word}`, 'gi');
+      censored = censored.replace(regex, '*'.repeat(word.length));
     });
-    return { text: result, censored };
+    return censored;
   }
 
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (formError) {
-      formError.classList.remove("visible");
-      formError.textContent = "";
-    }
+  // Fungsi submit form komentar baru Anda
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (formError) formError.textContent = "";
 
-    const rawName = nameInput.value.trim();
-    const rawText = msgInput.value.trim();
+      const name = nameInput.value.trim();
+      const rawText = msgInput.value.trim();
 
-    if (!rawName) {
-      if (formError) {
-        formError.textContent = "Silakan isi nama Anda terlebih dahulu.";
-        formError.classList.add("visible");
+      if (!name || !rawText) {
+        if (formError) formError.textContent = "Nama dan komentar tidak boleh kosong.";
+        return;
       }
-      nameInput.focus();
-      return;
-    }
 
-    if (!rawText) {
-      if (formError) {
-        formError.textContent = "Silakan tulis komentar Anda terlebih dahulu.";
-        formError.classList.add("visible");
+      // Sensor kata-kata kotor sebelum disimpan ke database internet
+      const cleanText = censorBadWords(rawText);
+
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, text: cleanText })
+        });
+
+        if (res.ok) {
+          msgInput.value = "";
+          showToast("Komentar berhasil dikirim!");
+          fetchComments(); // Segera sinkronkan daftar komentar
+        } else {
+          showToast("Gagal mengirim komentar ke server.");
+        }
+      } catch (_) {
+        showToast("Terjadi gangguan koneksi internet.");
       }
-      msgInput.focus();
-      return;
-    }
+    });
+  }
 
-    const cleanName = censorBadWords(rawName);
-    const cleanMsg = censorBadWords(rawText);
-
-    try {
-      const res = await fetch(API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: cleanName.text,
-          text: cleanMsg.text
-        })
-      });
-
-      if (!res.ok) throw new Error("Gagal mengirim komentar");
-      const saved = await res.json();
-      comments.unshift(saved);
-      renderCommentsList();
-      form.reset();
-
-      if (cleanName.censored || cleanMsg.censored) {
-        showToast("Komentar terkirim (kata kasar otomatis disensor).");
-      } else {
-        showToast("Komentar Anda berhasil dikirim dan tampil secara live!");
-      }
-    } catch (_) {
-      if (formError) {
-        formError.textContent = "Gagal mengirim komentar ke server. Silakan coba lagi.";
-        formError.classList.add("visible");
-      }
-    }
-  });
-
+  // Jalankan pencarian data & sinkronisasi live otomatis tiap 5 detik
   fetchComments();
-  setInterval(fetchComments, 15000);
+  setInterval(fetchComments, 5000);
 }
+
 
 // ----------------------------------------------------------------------------
 // Kotak Diskusi Ide Proyek Bareng (Nama, Gmail, Pesan -> Langsung Kirim)
