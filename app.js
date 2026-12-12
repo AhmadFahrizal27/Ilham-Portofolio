@@ -783,7 +783,7 @@ function initCommentsSystem() {
 
   // Jalankan pencarian data & sinkronisasi live otomatis tiap 5 detik
   fetchComments();
-  setInterval(fetchComments, 5000);
+  setInterval(fetchComments, 30000); // Diubah menjadi 30 detik sekali
 }
 
 
