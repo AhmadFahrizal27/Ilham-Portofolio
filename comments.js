@@ -59,3 +59,4 @@ export default async function handler(req, res) {
 
   return res.status(405).json({ error: 'Metode tidak diizinkan' });
 }
+// push paksa token database barupp
